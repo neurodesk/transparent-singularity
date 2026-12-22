@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #Deploy script for singularity Containers "Transparent Singularity"
 #Creates wrapper scripts for all executables in a container's $DEPLOY_PATH
-# singularity needs to be available
+# Apptainer or Singularity needs to be available
 # for downloading images from nectar it needs curl installed
 #11/07/2018
 #by Steffen Bollmann <Steffen.Bollmann@cai.uq.edu.au> & Tom Shaw <t.shaw@uq.edu.au>
@@ -80,8 +80,6 @@ run_container_pull_with_fallback() {
    return "$pull_status"
 }
 
-export SINGULARITY_BINDPATH=$SINGULARITY_BINDPATH,$PWD
-
 _script="$(readlink -f ${BASH_SOURCE[0]})" ## who am i? ##
 _base="$(dirname $_script)" ## Delete last component from $_script ##
 
@@ -154,12 +152,6 @@ if [ -z "$container" ]; then
       echo "-------------------------------------"
       echo "installing container ${container}"
       echo "-------------------------------------"
-
-
-      # define mount points for this system
-      echo "-------------------------------------"
-      echo 'IMPORTANT: you need to set your system specific mount points in your .bashrc!: e.g. export SINGULARITY_BINDPATH="/opt,/data"'
-      echo "-------------------------------------"
 fi
 
 containerName="$(cut -d'_' -f1 <<< ${container})"
@@ -185,22 +177,40 @@ if [[ -z "$containerName" ]] || [[ -z "$containerVersion" ]] || [[ ! "$container
    fail "Container name must match name_version_YYYYMMDD[.simg]; got '${container}'. Parsed build date was '${containerDate:-<empty>}'."
 fi
 
-
-# echo "checking for singularity ..."
-qq=`which  singularity`
-if [[  ${#qq} -lt 1 ]]; then
-   echo "This script requires singularity or apptainer on your path. E.g. add 'module load singularity' to your .bashrc"
-   echo "If you are root try again as normal user"
-   exit 2
-fi
-
-# Select the container runtime for image pulls. Both apptainer and SingularityCE
-# support oras:// and docker:// pulls, so use whichever is on the PATH (prefer apptainer).
+# Prefer Apptainer for both image retrieval and execution.
 if command -v apptainer >/dev/null 2>&1; then
-   container_runtime="apptainer"
+   container_runtime=apptainer
+elif command -v singularity >/dev/null 2>&1; then
+   container_runtime=singularity
 else
-   container_runtime="singularity"
+   fail "Load Apptainer or Singularity and make sure it is on your PATH."
 fi
+
+# Some clusters expose Apptainer only under its compatibility name.
+if [[ "$container_runtime" == apptainer || "$(singularity --version)" == apptainer* ]]; then
+   is_apptainer=true
+   bind_var=APPTAINER_BINDPATH
+   bind_paths="${APPTAINER_BINDPATH:-${SINGULARITY_BINDPATH:-}}"
+   if [[ -n "${SINGULARITY_BINDPATH:-}" ]]; then
+      echo "Apptainer gives APPTAINER_BINDPATH priority. Move any required paths there and unset SINGULARITY_BINDPATH in your shell."
+   fi
+   unset SINGULARITY_BINDPATH
+else
+   is_apptainer=false
+   bind_var=SINGULARITY_BINDPATH
+   bind_paths="${SINGULARITY_BINDPATH:-}"
+fi
+
+if [[ -z "$bind_paths" ]]; then
+   echo "For access to extra directories, set $bind_var in your shell or ~/.bashrc."
+   echo "  export $bind_var=/scratch,/data  # Replace with directories that exist on your system."
+fi
+
+# The binary finder runs inside the container and writes to the install directory.
+if [[ ",$bind_paths," != *",$_base,"* ]]; then
+   bind_paths="${bind_paths:+$bind_paths,}$_base"
+fi
+export "$bind_var=$bind_paths"
 
 echo "checking if $container exists in the cvmfs cache ..."
 if  [[ -z "$CVMFS_DISABLE" ]] && [[ -d "/cvmfs/neurodesk.ardc.edu.au/containers/${containerName}_${containerVersion}_${containerDate}/${containerName}_${containerVersion}_${containerDate}.simg" ]]; then
@@ -389,7 +399,7 @@ fi
 if [[ ${unpack:-} = "true" ]]
 then
    echo "unpacking singularity file to sandbox directory:"
-   if ! singularity build --sandbox temp $container; then
+   if ! "$container_runtime" build --sandbox temp "$container"; then
       fail "Failed to unpack container '${container}'."
    fi
     rm -rf $container
@@ -399,15 +409,15 @@ fi
 rm -f README.md commands.txt commands_raw.txt env.txt
 
 echo "checking if there is a README.md file in the container"
-echo "executing: singularity exec $singularity_opts --pwd $_base $container cat /README.md"
-if ! singularity exec $singularity_opts --pwd $_base $container cat /README.md > README.md; then
+echo "executing: $container_runtime exec $singularity_opts --pwd $_base $container cat /README.md"
+if ! "$container_runtime" exec $singularity_opts --pwd "$_base" "$container" cat /README.md > README.md; then
    echo "[WARN] run_transparent_singularity.sh: Could not read /README.md from container '${container}'. Continuing with empty module help." >&2
    : > README.md
 fi
 
 echo "checking which executables exist inside container"
-echo "executing: singularity exec $singularity_opts --pwd $_base $container $_base/ts_binaryFinder.sh"
-if ! singularity exec $singularity_opts --pwd $_base $container $_base/ts_binaryFinder.sh; then
+echo "executing: $container_runtime exec $singularity_opts --pwd $_base $container $_base/ts_binaryFinder.sh"
+if ! "$container_runtime" exec $singularity_opts --pwd "$_base" "$container" "$_base/ts_binaryFinder.sh"; then
    fail "Could not inspect executables in container '${container}'. Not creating wrapper or module files."
 fi
 
@@ -419,24 +429,28 @@ if [[ ! -f "$_base/env.txt" ]]; then
    fail "ts_binaryFinder.sh did not create env.txt for '${container}'. Not creating wrapper or module files."
 fi
 
-echo "create singularity executable for each regular executable in commands.txt"
+echo "Creating $container_runtime wrappers for the executables in commands.txt"
 # $@ parses command line options.
 #test   executable="fslmaths"
 
-# The --env option requires singularity > 3.6 or apptainer. Test here:
+# The --env option requires Apptainer or Singularity >= 3.6.
 required_version="3.6"
-if which apptainer >/dev/null 2>&1; then
-    echo "Apptainer is installed."
-    singularity_version=3.6
-else
-    echo "Apptainer is not installed. Testing for singularity version."
-    singularity_version=$(singularity version | cut -d'-' -f1)
+supports_env=true
+if [[ "$is_apptainer" == false ]]; then
+   singularity_version=$(singularity version | cut -d'-' -f1)
+   if ! printf '%s\n' "$required_version" "$singularity_version" | sort -V -C; then
+      supports_env=false
+      echo "Singularity version is older than $required_version. GUIs will not work correctly!"
+   fi
 fi
 
 while read executable; do \
    echo $executable > $_base/${executable}; \
    echo "#!/usr/bin/env bash" > $executable
    echo "export PWD=\`pwd -P\`" >> $executable
+   # Shared installations may run on a different host from the installer.
+   echo 'runtime=singularity' >> $executable
+   echo 'if command -v apptainer >/dev/null 2>&1; then runtime=apptainer; fi' >> $executable
    echo 'xauthority_opts=()' >> $executable
    echo 'if [[ -n "${XAUTHORITY:-}" && -f "$XAUTHORITY" ]]; then' >> $executable
    echo '  xauthority_opts=(--bind "$XAUTHORITY:$XAUTHORITY:ro" --env "XAUTHORITY=$XAUTHORITY")' >> $executable
@@ -453,11 +467,10 @@ while read executable; do \
          bindtmpdir="--bind \$$customtmp:/tmp"
       fi
    done
-   if printf '%s\n' "$required_version" "$singularity_version" | sort -V | head -n1 | grep -q "$required_version"; then
-      echo "singularity --silent exec --cleanenv --env DISPLAY=\$DISPLAY \"\${xauthority_opts[@]}\" $bindtmpdir \$neurodesk_singularity_opts --pwd \"\$PWD\" $_base/$container $executable \"\$@\"" >> $executable
+   if [[ "$supports_env" == true ]]; then
+      echo "\$runtime --silent exec --cleanenv --env DISPLAY=\$DISPLAY \"\${xauthority_opts[@]}\" $bindtmpdir \$neurodesk_singularity_opts --pwd \"\$PWD\" $_base/$container $executable \"\$@\"" >> $executable
    else
-      echo "Singularity version is older than $required_version. GUIs will not work correctly!"
-      echo "singularity --silent exec --cleanenv $bindtmpdir \$neurodesk_singularity_opts --pwd \"\$PWD\" $_base/$container $executable \"\$@\"" >> $executable
+      echo "\$runtime --silent exec --cleanenv $bindtmpdir \$neurodesk_singularity_opts --pwd \"\$PWD\" $_base/$container $executable \"\$@\"" >> $executable
    fi
 
    chmod a+x $executable

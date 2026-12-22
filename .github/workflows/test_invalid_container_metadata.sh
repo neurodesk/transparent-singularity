@@ -119,6 +119,7 @@ cat > "$fake_bin/curl" <<'EOF'
 #!/usr/bin/env bash
 exit 22
 EOF
+ln -s singularity "$fake_bin/apptainer"
 chmod +x "$fake_bin/singularity" "$fake_bin/curl"
 
 set +e
