@@ -52,6 +52,7 @@ jobs:
     - name: Test apptainer and curl before pushing to neurocommand
       run: /bin/bash .github/workflows/test_apptainer_aria2.sh
   push_to_neurocommand:
+    if: github.event_name == 'push'
     needs: [test_invalid_container_metadata,test_singularity_aria2,test_singularity_curl,test_singularity_cvmfs,test_apptainer_aria2,test_apptainer_curl,test_apptainer_cvmfs]
     runs-on: ubuntu-24.04
     steps:
@@ -70,13 +71,15 @@ jobs:
         run: |
           git remote add subtree https://stebo85:${{secrets.AUTOCOMMIT_FOR_NEUROCOMMAND}}@github.com/NeuroDesk/transparent-singularity.git
           git remote add upstream https://stebo85:${{secrets.AUTOCOMMIT_FOR_NEUROCOMMAND}}@github.com/NeuroDesk/neurocommand.git
-      - name: Pull transparent-singularity into subtree
+      - name: Sync compatible changes to Neurocommand
         run: |
-          git subtree pull --prefix neurodesk/transparent-singularity subtree master --squash || (
-            echo "Conflict detected; accepting incoming changes..."
-            git diff --name-only --diff-filter=U | xargs -r git checkout --theirs
-            git add neurodesk/transparent-singularity
-            git commit --no-edit
-          )
-      - name: Push to neurodesk
-        run:  git push upstream main
+          # Neurocommand has its own runtime and wrapper logic. Never replace it on conflict.
+          if git subtree pull --prefix neurodesk/transparent-singularity subtree master --squash; then
+            git push upstream main
+          elif [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
+            git diff --name-only --diff-filter=U
+            echo "::warning::Neurocommand has conflicting changes. Skipping push until a maintainer merges them manually."
+            git merge --abort
+          else
+            exit 1
+          fi
