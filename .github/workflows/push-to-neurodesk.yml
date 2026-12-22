@@ -74,7 +74,9 @@ jobs:
           git remote add subtree https://github.com/neurodesk/transparent-singularity.git
           # Neurocommand has its own runtime and wrapper logic. Never replace it on conflict.
           if git subtree pull --prefix neurodesk/transparent-singularity subtree master --squash; then
-            echo "merged=true" >> "$GITHUB_OUTPUT"
+            if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+            fi
           elif [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
             git diff --name-only --diff-filter=U
             echo "::warning::Neurocommand has conflicting changes. Skipping push until a maintainer merges them manually."
@@ -82,8 +84,18 @@ jobs:
           else
             exit 1
           fi
-      - name: Push compatible changes to Neurocommand
+      - name: Sync compatible changes to Neurocommand
         if: steps.sync.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ secrets.AUTOCOMMIT_FOR_NEUROCOMMAND }}
-        run: git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+        run: |
+          sync_branch="sync/transparent-singularity"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force origin "HEAD:refs/heads/${sync_branch}"
+          if ! gh pr list --repo NeuroDesk/neurocommand --head "$sync_branch" --state open --json number --jq '.[0].number' | grep -q .; then
+            gh pr create \
+              --repo NeuroDesk/neurocommand \
+              --base main \
+              --head "$sync_branch" \
+              --title "Sync transparent-singularity subtree" \
+              --body "Automated subtree sync from \`neurodesk/transparent-singularity\` commit \`${GITHUB_SHA}\`."
+          fi

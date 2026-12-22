@@ -19,6 +19,11 @@ copy_runtime() {
     local target="$1"
     mkdir -p "$target"
     cp "$repo_root/run_transparent_singularity.sh" "$target/"
+    cp "$repo_root/container_runtime.sh" "$target/"
+    cp "$repo_root/ts_render_artifacts.sh" "$target/"
+    cp "$repo_root/artifact_renderer.py" "$target/"
+    cp "$repo_root/ts_command_metadata.sh" "$target/"
+    cp "$repo_root/wrapper_legacy.py" "$target/"
     cp "$repo_root/ts_deactivate_" "$target/"
     cp "$repo_root/ts_binaryFinder.sh" "$target/"
     cp "$repo_root/ts_binaryFinderExcludes.txt" "$target/"
@@ -31,7 +36,7 @@ fake_bin="$workdir/fake-bin"
 fake_container_bin="$workdir/fake-container-bin"
 mkdir -p "$fake_bin" "$fake_container_bin"
 
-for tool in awk basename bash cat chmod cut dirname env find grep head mkdir mv readlink rm rmdir sed sort touch; do
+for tool in awk basename bash cat chmod cut dirname env find grep head mkdir mv python3 readlink rm rmdir sed sort touch; do
     ln -s "$(command -v "$tool")" "$fake_bin/$tool"
 done
 
@@ -47,6 +52,9 @@ chmod +x "$fake_container_bin/dcm2niix" "$fake_container_bin/dcm2niix_extra"
 
 cat > "$fake_bin/apptainer" <<EOF
 #!/usr/bin/env bash
+if [[ "\${1:-}" == --silent ]]; then
+    shift
+fi
 case "\$1" in
     --version)
         echo "apptainer version 1.3.0"
@@ -111,6 +119,7 @@ copy_runtime "$dir1"
 [[ -f "$dir1/activate_${container1}.simg.sh" ]] || fail "Expected activate script to exist after install."
 [[ -f "$dir1/deactivate_${container1}.simg.sh" ]] || fail "Expected deactivate script to exist after install."
 [[ -f "$root1/containers/modules/dcm2niix/v1.0.20261029.lua" ]] || fail "Expected .lua module file to exist after install."
+[[ -f "$root1/containers/modules/dcm2niix/v1.0.20261029" ]] || fail "Expected Tcl module file to exist after install."
 [[ -x "$dir1/ts_uninstall.sh" ]] || fail "ts_uninstall.sh should remain executable after install."
 
 begin_count="$(grep -c '^# neurodesk-module-uninstall-begin$' "$dir1/ts_uninstall.sh")"
@@ -138,6 +147,7 @@ for gone in \
     "$dir1/activate_${container1}.simg.sh" \
     "$dir1/deactivate_${container1}.simg.sh" \
     "$root1/containers/modules/dcm2niix/v1.0.20261029.lua" \
+    "$root1/containers/modules/dcm2niix/v1.0.20261029" \
     "$root1/containers/modules/dcm2niix"
 do
     [[ ! -e "$gone" ]] || fail "Expected $gone to be removed by ts_uninstall.sh."

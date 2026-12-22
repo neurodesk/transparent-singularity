@@ -6,27 +6,33 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 cd "$workdir"
 mkdir bin install
-cp "$repo"/{run_transparent_singularity.sh,ts_deactivate_,ts_sanitize_lua_help.sh} install/
+cp "$repo"/{run_transparent_singularity.sh,container_runtime.sh,ts_render_artifacts.sh,artifact_renderer.py,ts_command_metadata.sh,wrapper_legacy.py,ts_deactivate_,ts_sanitize_lua_help.sh,ts_uninstall.sh} install/
 base="$(cd install && pwd -P)"
 
 # Isolate runtime detection even on hosts with Apptainer's singularity symlink.
-for tool in bash cat chmod cut dirname mkdir mv readlink rm sed sort touch; do
+for tool in bash cat chmod cut dirname mkdir mv python3 readlink rm sed sort touch; do
     ln -s "$(command -v "$tool")" "bin/$tool"
 done
 printf '#!/bin/sh\nexit 22\n' > bin/curl
 cat > runtime <<'RUNTIME'
 #!/usr/bin/env bash
+if [[ "${1:-}" == --silent ]]; then
+    shift
+fi
 case "$1" in
     --version) echo "${PRODUCT} version 4.3.1" ;;
     version) echo "4.3.1" ;;
     pull) touch "$3" ;;
     exec)
+        if [[ "${*: -1}" == "example" ]]; then
+            echo "${0##*/}"
+            exit 0
+        fi
         echo "${0##*/}|${APPTAINER_BINDPATH-unset}|${SINGULARITY_BINDPATH-unset}" >> calls
         if [[ "$*" == *ts_binaryFinder.sh ]]; then
             echo example > commands.txt
             : > env.txt
         fi ;;
-    --silent) echo "${0##*/}" ;;
     *) exit 1 ;;
 esac
 RUNTIME
@@ -39,9 +45,9 @@ check_install() {
         cat output
         exit 1
     fi
-    if [[ "$(cat install/calls)" != "$runtime|$expected"$'\n'"$runtime|$expected" ]]; then
+    if [[ "$(cat install/calls)" != "$runtime|$expected"$'\n'"$runtime|$expected"$'\n'"$runtime|$expected" ]]; then
         cat install/calls
-        echo "Expected both exec calls to use $runtime|$expected" >&2
+        echo "Expected all exec calls to use $runtime|$expected" >&2
         exit 1
     fi
     if [[ -n "$hint" ]]; then

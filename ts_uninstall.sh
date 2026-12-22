@@ -11,7 +11,14 @@ _base="$(cd -P -- "$(dirname -- "$_script")" && pwd -P)" || exit 1
 [[ -n "$_base" ]] || exit 1
 
 _ts_status=0
-trap '_rc=$?; if [[ $_ts_status -ne 0 ]]; then exit "$_ts_status"; fi; exit "$_rc"' EXIT
+_ts_exit() {
+   local rc=$?
+   if [[ $_ts_status -ne 0 ]]; then
+      exit "$_ts_status"
+   fi
+   exit "$rc"
+}
+trap _ts_exit EXIT
 
 if [[ -f "$_base/commands.txt" ]]; then
    while IFS= read -r executable || [[ -n "$executable" ]]; do
