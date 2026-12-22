@@ -535,4 +535,25 @@ if [[ -e manual_module_files/${moduleSoftwareName} ]]; then
    cat manual_module_files/${moduleSoftwareName} | sed "s/toolVersion/${moduleName}/g" >> ${modulePath}/${moduleName}.lua
 fi
 
-echo "rm ${modulePath}/${moduleName}" >> ts_uninstall.sh
+if [[ -f "$_base/ts_uninstall.sh" ]]; then
+   if awk '
+      /^# neurodesk-module-uninstall-begin$/ { skip = 1; next }
+      /^# neurodesk-module-uninstall-end$/ { skip = 0; next }
+      !skip { print }
+   ' "$_base/ts_uninstall.sh" > "$_base/ts_uninstall.sh.tmp" &&
+   cat >> "$_base/ts_uninstall.sh.tmp" <<EOF
+# neurodesk-module-uninstall-begin
+_neurodesk_modules=\$(cd -P -- "\$_base/.." && pwd -P)/modules
+$(printf 'rm -f -- "$_neurodesk_modules/"%q "$_neurodesk_modules/"%q || _ts_status=1\n' "${moduleSoftwareName}/${moduleName}.lua" "${moduleSoftwareName}/${moduleName}")
+$(printf 'rmdir -- "$_neurodesk_modules/"%q 2>/dev/null || true\n' "${moduleSoftwareName}")
+unset _neurodesk_modules
+# neurodesk-module-uninstall-end
+EOF
+   then
+      chmod --reference="$_base/ts_uninstall.sh" "$_base/ts_uninstall.sh.tmp" 2>/dev/null || chmod a+x "$_base/ts_uninstall.sh.tmp"
+      mv "$_base/ts_uninstall.sh.tmp" "$_base/ts_uninstall.sh"
+   else
+      rm -f "$_base/ts_uninstall.sh.tmp"
+      fail "Could not update ts_uninstall.sh for '${container}'."
+   fi
+fi

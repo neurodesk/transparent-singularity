@@ -15,6 +15,8 @@ jobs:
       run: /bin/bash .github/workflows/test_invalid_container_metadata.sh
     - name: Test Apptainer and Singularity bind paths
       run: /bin/bash .github/workflows/test_bindpaths.sh
+    - name: Test ts_uninstall.sh behavior
+      run: /bin/bash .github/workflows/test_uninstall.sh
   test_singularity_aria2:
     runs-on: ubuntu-24.04
     steps:
