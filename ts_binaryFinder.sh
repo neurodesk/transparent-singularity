@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-IFS=':'; \
-for i in $DEPLOY_PATH; \
-   do find "$i" -maxdepth 1 -executable -type f -exec basename {} \;; 
-   find "$i" -maxdepth 1 -executable -type l -exec basename {} \;;
-   done > commands_raw.txt
+IFS=':'
+for i in $DEPLOY_PATH; do
+   [[ -n "$i" ]] || continue
+   find "$i" -maxdepth 1 -executable \( -type f -o -type l \) -print
+done | while IFS= read -r f; do
+   printf '%s\n' "${f##*/}"
+done > commands_raw.txt
 
 # if $DEBUG
 #    export DEPLOY_ENV_FSLDIR="BASEPATH/opt/fsl-5.0.2"
@@ -21,7 +23,7 @@ for i in $DEPLOY_PATH; \
 
 
 # Remove system applications, because they cause problems:
-grep -vxf ts_binaryFinderExcludes.txt commands_raw.txt > commands.txt
+grep -vxFf ts_binaryFinderExcludes.txt commands_raw.txt > commands.txt
 
 # Recipes name DEPLOY_BINS explicitly, so keep them even when they share a
 # name with an excluded system command (e.g. condaenvs deploys conda).
