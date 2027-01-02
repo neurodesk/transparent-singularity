@@ -14,6 +14,38 @@ fail() {
    exit 2
 }
 
+download_container_with_curl() {
+   local download_url="$1"
+   local target_container="$2"
+   local retry_delay="${3:-2}"
+   local partial_container="${target_container}.partial"
+
+   rm -f -- "$partial_container"
+   if curl --fail --location --retry 5 --retry-delay "$retry_delay" \
+         -o "$partial_container" "$download_url" &&
+      mv -f -- "$partial_container" "$target_container"; then
+      return 0
+   fi
+   rm -f -- "$partial_container"
+   return 1
+}
+
+download_container_with_aria2c() {
+   local target_container="$1"
+   shift
+   local partial_container="${target_container}.partial"
+
+   if [[ -e "$partial_container" && ! -e "${partial_container}.aria2" ]]; then
+      rm -f -- "$partial_container"
+   fi
+   if aria2c -x8 -s8 -c -o "$partial_container" "$@" &&
+      mv -f -- "$partial_container" "$target_container"; then
+      return 0
+   fi
+   rm -f -- "$partial_container" "${partial_container}.aria2"
+   return 1
+}
+
 # Why this fallback exists:
 # GHCR (and Quay) redirect blob downloads to a CDN URL that is signed with an
 # absolute expiry (observed on GHCR: pkg-containers.githubusercontent.com with
@@ -48,12 +80,10 @@ download_container_from_object_storage() {
       fi
 
       echo "downloading from object-storage fallback: ${fallback_url}${fallback_container}"
-      rm -f "$fallback_container"
-      if curl --fail --location --retry 5 --retry-delay 10 \
-            --output "$fallback_container" "${fallback_url}${fallback_container}"; then
+      rm -f -- "$fallback_container"
+      if download_container_with_curl "${fallback_url}${fallback_container}" "$fallback_container" 10; then
          return 0
       fi
-      rm -f "$fallback_container"
    done
 
    return 1
@@ -62,6 +92,16 @@ download_container_from_object_storage() {
 run_container_pull_with_fallback() {
    if [[ ${storage:-} == cvmfs ]]; then
       ln -s -- "$cvmfs_image" "$container"
+      return $?
+   fi
+   if [[ ${storage:-} == object-storage-curl ]]; then
+      echo "running: curl --fail --location --retry 5 --retry-delay 2 -o ${container}.partial ${curl_download_url}"
+      download_container_with_curl "$curl_download_url" "$container" 2
+      return $?
+   fi
+   if [[ ${storage:-} == object-storage-aria2c ]]; then
+      echo "running: aria2c -x8 -s8 -c -o ${container}.partial ${aria_urls[*]}"
+      download_container_with_aria2c "$container" "${aria_urls[@]}"
       return $?
    fi
    if [[ -z "${container_pull:-}" ]]; then
@@ -350,8 +390,7 @@ if [ -z "$storage" ]; then
 
    if [[ -n "${url_awss3+x}" ]] || [[ -n "${url_nectar+x}" ]]; then
       # echo "check if aria2 is installed ..."
-      qq=$(which  aria2c)
-      if [[  ${#qq} -lt 1 ]]; then
+      if ! command -v aria2c >/dev/null 2>&1; then
           echo "aria2 is not installed. Defaulting to curl."
 
           urls=()
@@ -390,16 +429,19 @@ if [ -z "$storage" ]; then
           done  # ed of Speed for loop
           echo using server "$url"
 
-          container_pull="curl -X GET ${url}${container} -O"
+          storage="object-storage-curl"
+          curl_download_url="${url}${container}"
+          container_pull="curl --fail --location --retry 5 --retry-delay 2 -o ${container}.partial ${curl_download_url}"
        else
-          aria_args=""
+          storage="object-storage-aria2c"
+          aria_urls=()
           if [[ -n "${url_awss3+x}" ]]; then
-             aria_args="${aria_args} ${url_awss3}${container}"
+             aria_urls+=("${url_awss3}${container}")
           fi
           if [[ -n "${url_nectar+x}" ]]; then
-             aria_args="${aria_args} ${url_nectar}${container}"
+             aria_urls+=("${url_nectar}${container}")
           fi
-          container_pull="aria2c $aria_args"
+          container_pull="aria2c -x8 -s8 -c -o ${container}.partial ${aria_urls[*]}"
        fi # end of aria2c check
    else # end of check if files exist in object storage
       [[ -z $sif_verifier ]] || fail "No original SIF available for verification. Cannot convert a Docker image."
